@@ -170,6 +170,8 @@ function EmptyNote({ children }) {
 export default function App() {
   const [page, setPage] = useState("overview");
   const [people, setPeople] = useState([]);
+  const [mlPredictions, setMlPredictions] = useState([]);
+  const [mlStatus, setMlStatus] = useState("checking");
   const [alerts, setAlerts] = useState([]);
   const [history, setHistory] = useState(chartSeed);
   const [query, setQuery] = useState("");
@@ -201,6 +203,36 @@ export default function App() {
   // Poll the Express API for the existing Firebase Realtime Database snapshot.
   // If the backend is unavailable, keep the prototype roster visible but mark it as demo data.
   useEffect(() => {
+    const apiBase = (
+      import.meta.env.VITE_API_BASE_URL || "http://localhost:5000"
+    ).replace(/\/$/, "");
+
+    const loadMLPredictions = async () => {
+      try {
+        const response = await fetch(`${apiBase}/api/ml-predictions`);
+
+        if (!response.ok) throw new Error("Failed to fetch predictions");
+
+        const result = await response.json();
+
+        if (!result.ok) throw new Error("ML data unavailable");
+
+        setMlPredictions(result.predictions || []);
+        setMlStatus("connected");
+      } catch (error) {
+        console.error("ML prediction error:", error);
+        setMlStatus("offline");
+      }
+    };
+
+    loadMLPredictions();
+
+    const timer = setInterval(loadMLPredictions, 5000);
+
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
     let active = true;
     const apiBase = (
       import.meta.env.VITE_API_BASE_URL || "http://localhost:5000"
@@ -218,10 +250,34 @@ export default function App() {
         // Keep raw live device records separate from the illustrative roster.
         // Do not associate ESP32 IDs with sample soldier names until Personal_info
         // has been inspected and the real device-to-person mapping is confirmed.
-        const devices = payload.devices || [];
+        const latest = payload.latest || {};
+        const personal = payload.personalInfo || {};
+
+        const devices = Object.keys(latest).length
+          ? [
+              {
+                deviceId: payload.devices?.[0]?.deviceId || "Latest Device",
+                personalInfo: {
+                  id: personal.ID || personal.Id || personal.id,
+                  name: personal.Name || personal.name,
+                  age: personal.Age || personal.age,
+                  height: personal.Height || personal.height,
+                  weight: personal.Weight || personal.weight,
+                },
+                heartRate: latest.heartRate,
+                spo2: latest.spo2,
+                temperature: latest.temp,
+                panic: latest.panic,
+                latitude: latest.lat,
+                longitude: latest.lon,
+                recordedAt: latest.timestamp,
+                movement: latest.movement || "—",
+                raw: { Latest: latest },
+              },
+            ]
+          : payload.devices || [];
 
         setLiveDevices(devices);
-
         const formattedDevices = devices.map((device, index) => {
           const rawInfo = device.raw?.Info || device.raw?.info || {};
           const latest =
@@ -1172,136 +1228,216 @@ export default function App() {
               </section>
             </>
           )}
+
           {page === "intelligence" && (
             <>
               <PageHeading
                 eyebrow="MONITORING / ANALYTICS"
                 title="ML intelligence"
-                sub="A preview area for future trained-model outputs and risk analysis."
-                actions={<Badge tone="warning">MODEL NOT CONNECTED</Badge>}
+                sub="Live anomaly detection from KAVACH sensor readings."
+                actions={
+                  <Badge
+                    tone={mlStatus === "connected" ? "success" : "warning"}
+                  >
+                    {mlStatus === "connected"
+                      ? "MODEL CONNECTED"
+                      : "MODEL OFFLINE"}
+                  </Badge>
+                }
               />
+
               <div className="notice">
                 <BrainCircuit size={17} />
                 <span>
-                  No trained ML model is connected. The sample risk labels below
-                  are UI placeholders, not model predictions or medical
-                  diagnoses.
+                  Experimental Isolation Forest anomaly detection. Abnormal
+                  results indicate deviations from the training baseline, not
+                  medical diagnoses.
                 </span>
               </div>
-              <div className="intelligence-hero">
-                <div className="brain-mark">
-                  <BrainCircuit size={30} />
-                </div>
-                <div>
-                  <span className="eyebrow">KAVACH ANALYTICS LAYER</span>
-                  <h2>From sensor signals to actionable insight</h2>
-                  <p>
-                    When the model is ready, this space can display validated
-                    inference results, confidence scores, model version and
-                    prediction history.
-                  </p>
-                </div>
-                <Badge tone="warning">Awaiting model</Badge>
-              </div>
-              <div className="metrics-grid">
-                <Metric
-                  label="Model status"
-                  value="Offline"
-                  unit=""
-                  icon={BrainCircuit}
-                  tone="blue"
-                  delta="Not connected"
-                  caption="No inference service"
-                />
-                <Metric
-                  label="Predictions today"
-                  value="—"
-                  unit=""
-                  icon={Activity}
-                  tone="green"
-                  delta="Unavailable"
-                  caption="No model output"
-                />
-                <Metric
-                  label="Model accuracy"
-                  value="—"
-                  unit=""
-                  icon={Zap}
-                  tone="amber"
-                  delta="Not measured"
-                  caption="Requires evaluation"
-                />
-                <Metric
-                  label="Last inference"
-                  value="—"
-                  unit=""
-                  icon={Clock3}
-                  tone="red"
-                  delta="No event"
-                  caption="No model connected"
-                />
-              </div>
-              <div className="overview-grid">
-                <section className="panel">
-                  <PanelTitle
-                    title="Planned intelligence workflow"
-                    sub="Suggested development stages"
-                  />
-                  <div className="workflow">
-                    {[
-                      [
-                        "01",
-                        "Collect and label",
-                        "Prepare quality sensor data with clear outcome labels.",
-                      ],
-                      [
-                        "02",
-                        "Train and validate",
-                        "Train a baseline model and evaluate on held-out data.",
-                      ],
-                      [
-                        "03",
-                        "Serve predictions",
-                        "Expose a protected inference API with model versioning.",
-                      ],
-                      [
-                        "04",
-                        "Monitor performance",
-                        "Track drift, false alarms and review outcomes.",
-                      ],
-                    ].map(([n, t, d]) => (
-                      <div className="workflow-step" key={n}>
-                        <b>{n}</b>
-                        <div>
-                          <strong>{t}</strong>
-                          <p>{d}</p>
-                        </div>
-                        <Badge tone="neutral">Planned</Badge>
+
+              {(() => {
+                const normal = mlPredictions.filter(
+                  (p) => p.prediction === "Normal",
+                ).length;
+
+                const abnormal = mlPredictions.filter(
+                  (p) => p.prediction === "Abnormal",
+                ).length;
+
+                const unreliable = mlPredictions.filter(
+                  (p) => p.prediction === "Sensor Data Unreliable",
+                ).length;
+
+                const latest = mlPredictions[0];
+
+                const today = new Date().toDateString();
+
+                const todayCount = mlPredictions.filter((p) => {
+                  const date = new Date(p.timestamp);
+                  return !isNaN(date) && date.toDateString() === today;
+                }).length;
+
+                return (
+                  <>
+                    <div className="intelligence-hero">
+                      <div className="brain-mark">
+                        <BrainCircuit size={30} />
                       </div>
-                    ))}
-                  </div>
-                </section>
-                <section className="panel">
-                  <PanelTitle
-                    title="Model output contract"
-                    sub="Example fields the dashboard can render"
-                  />
-                  <pre className="json-preview">{`{
-  "soldierId": "KVC-014",
-  "prediction": "pending",
-  "riskScore": null,
-  "confidence": null,
-  "modelVersion": null,
-  "createdAt": null
-}`}</pre>
-                  <p className="muted-small">
-                    The schema is a design example only; it is not currently
-                    connected to a model.
-                  </p>
-                </section>
-              </div>
+                      <div>
+                        <span className="eyebrow">KAVACH ANALYTICS LAYER</span>
+                        <h2>Live sensor anomaly detection</h2>
+                        <p>
+                          Predictions are retrieved from Firebase through your
+                          Express backend.
+                        </p>
+                      </div>
+                      <Badge tone="success">Isolation Forest</Badge>
+                    </div>
+
+                    <div className="metrics-grid">
+                      <Metric
+                        label="Total predictions"
+                        value={mlPredictions.length}
+                        icon={Activity}
+                        tone="blue"
+                        delta="Firebase records"
+                        caption="Latest 100 records"
+                      />
+                      <Metric
+                        label="Normal"
+                        value={normal}
+                        icon={CheckCircle2}
+                        tone="green"
+                        delta="Baseline match"
+                        caption="Normal predictions"
+                      />
+                      <Metric
+                        label="Abnormal"
+                        value={abnormal}
+                        icon={AlertTriangle}
+                        tone="amber"
+                        delta="Baseline deviation"
+                        caption="Anomaly predictions"
+                      />
+                      <Metric
+                        label="Last prediction"
+                        value={
+                          latest?.timestamp
+                            ? new Date(latest.timestamp).toLocaleTimeString()
+                            : "—"
+                        }
+                        icon={Clock3}
+                        tone="red"
+                        delta={latest?.prediction || "No records"}
+                        caption="Latest inference"
+                      />
+                    </div>
+
+                    <div className="overview-grid">
+                      <section className="panel">
+                        <PanelTitle
+                          title="Prediction summary"
+                          sub={`Predictions today: ${todayCount}`}
+                        />
+
+                        <div className="workflow">
+                          <div className="workflow-step">
+                            <b>✓</b>
+                            <div>
+                              <strong>Normal</strong>
+                              <p>{normal} normal predictions</p>
+                            </div>
+                            <Badge tone="success">{normal}</Badge>
+                          </div>
+
+                          <div className="workflow-step">
+                            <b>!</b>
+                            <div>
+                              <strong>Abnormal</strong>
+                              <p>{abnormal} baseline deviations</p>
+                            </div>
+                            <Badge tone="warning">{abnormal}</Badge>
+                          </div>
+
+                          <div className="workflow-step">
+                            <b>?</b>
+                            <div>
+                              <strong>Sensor Data Unreliable</strong>
+                              <p>{unreliable} invalid or incomplete readings</p>
+                            </div>
+                            <Badge tone="neutral">{unreliable}</Badge>
+                          </div>
+                        </div>
+                      </section>
+
+                      <section className="panel">
+                        <PanelTitle
+                          title="Latest ML prediction"
+                          sub="Most recent Firebase record"
+                        />
+
+                        {latest ? (
+                          <>
+                            <h2>{latest.prediction || "Unknown"}</h2>
+                            <p>Heart rate: {latest.heartRate ?? "—"} BPM</p>
+                            <p>SpO₂: {latest.spo2 ?? "—"}%</p>
+                            <p>Timestamp: {latest.timestamp || "—"}</p>
+                          </>
+                        ) : (
+                          <EmptyNote>No ML predictions available.</EmptyNote>
+                        )}
+                      </section>
+                    </div>
+
+                    <section className="panel">
+                      <PanelTitle
+                        title="ML prediction history"
+                        sub="Latest Firebase prediction records"
+                      />
+
+                      <div className="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Timestamp</th>
+                              <th>Heart rate</th>
+                              <th>SpO₂</th>
+                              <th>Prediction</th>
+                              <th>Code</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {mlPredictions.map((p) => (
+                              <tr key={p.id}>
+                                <td>{p.timestamp || "—"}</td>
+                                <td>{p.heartRate ?? "—"} BPM</td>
+                                <td>{p.spo2 ?? "—"}%</td>
+                                <td>
+                                  <Badge
+                                    tone={
+                                      p.prediction === "Normal"
+                                        ? "success"
+                                        : p.prediction === "Abnormal"
+                                          ? "warning"
+                                          : "neutral"
+                                    }
+                                  >
+                                    {p.prediction || "Unknown"}
+                                  </Badge>
+                                </td>
+                                <td>{p.prediction_code ?? "—"}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  </>
+                );
+              })()}
             </>
           )}
+
           {page === "devices" && (
             <>
               <PageHeading
